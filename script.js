@@ -4,10 +4,10 @@
   const EVENT = {
     homeName: "Hamd",
     hosts: "Shahdadh & Shaheena",
-    dateISO: "2026-12-27T11:00:00+05:30",
+    dateISO: "2026-12-24T11:00:00+05:30",
     mapUrl: "https://maps.app.goo.gl/9EeK4nobbML4uHXz8",
-    calendarStart: "20261227T110000",
-    calendarEnd: "20261227T140000",
+    calendarStart: "20261224T110000",
+    calendarEnd: "20261224T140000",
     ytVideoId: "ZAgnSMJG7vk",
     ytStartSeconds: 14,
     ytEndSeconds: 106, // 1:46
@@ -582,7 +582,7 @@
 
       ctx.fillStyle = "#360813";
       ctx.font = "700 26px 'Plus Jakarta Sans', sans-serif";
-      ctx.fillText("SUNDAY, 27 DECEMBER 2026 · 11:00 AM – 2:00 PM", 540, 1118);
+      ctx.fillText("THURSDAY, 24 DECEMBER 2026 · 11:00 AM – 2:00 PM", 540, 1118);
 
       const qrCanvas = qrCodeContainer.querySelector("canvas");
       const qrImg = qrCodeContainer.querySelector("img");
