@@ -1,5 +1,5 @@
 /* =========================================================
-   HAMD — LUXURY YET EFFORTLESSLY READABLE INVITATION
+   EVORA ROYALE — LUXURY YET EFFORTLESSLY READABLE INVITATION
    Designed for both timeless architectural elegance and
    instant comprehension across all age groups.
    ========================================================= */
@@ -298,7 +298,7 @@ body.is-locked {
 
 .gatefold-title {
   font-family: var(--font-serif);
-  font-size: clamp(2.8rem, 10vw, 3.6rem);
+  font-size: clamp(2.35rem, 9.2vw, 3.3rem);
   font-weight: 600;
   color: var(--cotton-ivory);
   line-height: 1.05;
@@ -450,7 +450,7 @@ body.is-locked {
 
 .cover-home-name {
   font-family: var(--font-serif);
-  font-size: clamp(3.6rem, 15vw, 5.8rem);
+  font-size: clamp(2.85rem, 11.5vw, 5.2rem);
   font-weight: 600;
   line-height: 0.98;
   color: var(--cotton-ivory);

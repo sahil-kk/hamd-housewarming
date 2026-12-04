@@ -2,7 +2,7 @@
   "use strict";
 
   const EVENT = {
-    homeName: "Hamd",
+    homeName: "Evora Royale",
     hosts: "Shahdadh & Shaheena",
     dateISO: "2026-12-24T11:00:00+05:30",
     mapUrl: "https://maps.app.goo.gl/9EeK4nobbML4uHXz8",
@@ -17,13 +17,13 @@
   const GALLERY = [
     {
       src: "assets/hamd-veranda.webp",
-      alt: "Veranda and chandelier view of Hamd",
-      caption: "Hamd",
+      alt: "Veranda and chandelier view of Evora Royale",
+      caption: "Evora Royale",
     },
     {
       src: "assets/hamd-exterior.webp",
-      alt: "Twilight view of the grand neo-classical portico of Hamd",
-      caption: "Hamd",
+      alt: "Twilight view of the grand neo-classical portico of Evora Royale",
+      caption: "Evora Royale",
     },
   ];
 
@@ -566,8 +566,8 @@
       ctx.fillText("HOUSEWARMING CEREMONY", 540, 815);
 
       ctx.fillStyle = "#360813";
-      ctx.font = "600 104px 'Cormorant Garamond', Georgia, serif";
-      ctx.fillText("Hamd", 540, 926);
+      ctx.font = "600 84px 'Cormorant Garamond', Georgia, serif";
+      ctx.fillText("Evora Royale", 540, 922);
 
       ctx.fillStyle = "#211014";
       ctx.font = "600 38px 'Cormorant Garamond', Georgia, serif";
@@ -607,7 +607,7 @@
       ctx.fillText("SCAN FOR LOCATION", 540, qrY + qrSize + 34);
 
       const link = document.createElement("a");
-      link.download = "Hamd-Housewarming-Invitation.png";
+      link.download = "Evora-Royale-Housewarming-Invitation.png";
       link.href = canvas.toDataURL("image/png");
       link.click();
       showToast("Invitation card image saved");
