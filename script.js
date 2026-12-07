@@ -372,7 +372,7 @@
 
   enterHamdBtn.addEventListener("click", () => {
     haptic(14);
-    updateMusicUI("Off");
+    startBgmFromGesture();
 
     // Reveal twilight cover behind doors while doors slide apart
     monograph.classList.remove("hidden");
