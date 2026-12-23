@@ -545,7 +545,7 @@
           const pathname = `evora-wall/${ts}--${metaB64}--${prepared.filename}`;
 
           await upload(pathname, prepared.blob, {
-            access: 'public',
+            access: 'private',
             handleUploadUrl: '/api/upload',
             contentType: prepared.contentType || undefined,
             multipart: prepared.blob.size > 4 * 1024 * 1024,

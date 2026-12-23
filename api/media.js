@@ -49,7 +49,7 @@ export default async function handler(req, res) {
         const parts = b.pathname.split('--');
         const meta = parts.length >= 3 ? decodeMetaSegment(parts[1]) : { name: '', wish: '' };
         return {
-          url: b.url,
+          url: `/api/file?pathname=${encodeURIComponent(b.pathname)}`,
           pathname: b.pathname,
           kind: VIDEO_EXT_RE.test(b.pathname) ? 'video' : 'image',
           uploadedAt: b.uploadedAt,
