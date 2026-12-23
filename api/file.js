@@ -95,12 +95,13 @@ export default async function handler(req, res) {
     return res.status(503).json({ error: 'Vercel Blob storage is not configured.' });
   }
 
-  res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
   if (req.method === 'HEAD') {
     try {
       const meta = await head(pathname);
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       res.setHeader('Content-Type', resolveContentType(pathname, meta.contentType));
       res.setHeader('Accept-Ranges', 'bytes');
       if (Number.isFinite(meta.size)) {
@@ -120,6 +121,7 @@ export default async function handler(req, res) {
           return res.status(404).end();
         }
         probe.stream?.cancel?.().catch(() => {});
+        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
         res.setHeader('Content-Type', resolveContentType(pathname, probe.blob.contentType));
         if (probe.blob.etag) res.setHeader('ETag', probe.blob.etag);
         const contentRange = probe.headers.get('content-range');
@@ -179,6 +181,7 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'Not found' });
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
     res.setHeader('Content-Type', resolveContentType(pathname, result.blob.contentType));
     if (result.blob.etag) {
       res.setHeader('ETag', result.blob.etag);
@@ -216,6 +219,22 @@ export default async function handler(req, res) {
       res.setHeader('Content-Range', `bytes */${totalSize}`);
       return res.status(416).end();
     }
-    return res.status(500).json({ error: error.message || 'Failed to read media' });
+    const msg = error?.message || 'Failed to read media';
+    const isForbidden = /\b403\b|forbidden/i.test(msg);
+    if (isForbidden) {
+      let storeAccess = 'unknown';
+      try {
+        const meta = await head(pathname);
+        if (meta?.url?.includes('.public.blob.')) storeAccess = 'public';
+        else if (meta?.url?.includes('.private.blob.')) storeAccess = 'private';
+      } catch {
+        // Ignore diagnostic failure
+      }
+      return res.status(403).json({
+        error: msg,
+        storeAccess,
+      });
+    }
+    return res.status(500).json({ error: msg });
   }
 }

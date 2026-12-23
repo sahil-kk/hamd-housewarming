@@ -84,17 +84,31 @@ export default async function handler(req, res) {
         const meta = parts.length >= 3 ? decodeMetaSegment(parts[1]) : { name: '', wish: '' };
         const isVideo = VIDEO_EXT_RE.test(b.pathname);
         const proxyUrl = `/api/file?pathname=${encodeURIComponent(b.pathname)}`;
+        const storeAccess = b.url?.includes('.public.blob.')
+          ? 'public'
+          : b.url?.includes('.private.blob.')
+            ? 'private'
+            : 'unknown';
         let streamUrl = null;
+        let streamStatus = null;
         if (isVideo) {
-          try {
-            streamUrl = await getSignedVideoUrl(b.pathname);
-          } catch {
-            streamUrl = null;
+          if (storeAccess === 'public') {
+            streamUrl = b.url;
+          } else {
+            try {
+              streamUrl = await getSignedVideoUrl(b.pathname);
+            } catch (err) {
+              streamUrl = null;
+              const statusMatch = /\b(400|401|402|403|404|429|500|502|503)\b/.exec(String(err?.message || ''));
+              streamStatus = statusMatch ? Number(statusMatch[1]) : 'sign_error';
+            }
           }
         }
         return {
           url: proxyUrl,
           streamUrl,
+          ...(streamStatus ? { streamStatus } : {}),
+          storeAccess,
           pathname: b.pathname,
           kind: isVideo ? 'video' : 'image',
           size: Number.isFinite(b.size) ? b.size : undefined,
