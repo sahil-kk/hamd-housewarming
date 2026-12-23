@@ -1,33 +1,12 @@
 import { Readable } from 'node:stream';
-import { get, head } from '@vercel/blob';
+import { GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import {
+  getR2Client,
+  isValidMediaPathname,
+  resolveContentType,
+} from '../lib/r2.js';
 
 const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB per range response (under Vercel's 4.5 MB limit)
-
-const MIME_BY_EXT = {
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/mp4',
-  '.mov': 'video/quicktime',
-  '.webm': 'video/webm',
-  '.3gp': 'video/3gpp',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.avif': 'image/avif',
-};
-
-function resolveContentType(pathname, rawContentType) {
-  if (rawContentType && rawContentType !== 'application/octet-stream') {
-    return rawContentType;
-  }
-  const lower = pathname.toLowerCase();
-  const dot = lower.lastIndexOf('.');
-  if (dot >= 0 && MIME_BY_EXT[lower.slice(dot)]) {
-    return MIME_BY_EXT[lower.slice(dot)];
-  }
-  return rawContentType || 'application/octet-stream';
-}
 
 function parseRangeHeader(rangeHeader) {
   if (!rangeHeader || typeof rangeHeader !== 'string') return null;
@@ -56,13 +35,13 @@ function parseRangeHeader(rangeHeader) {
   return { type: 'bounded', start, end: Math.min(end, start + CHUNK_SIZE - 1) };
 }
 
-function isRangeNotSatisfiableError(error) {
-  const msg = String(error?.message || '');
-  return /\b416\b|range not satisfiable/i.test(msg);
+function getErrorStatus(error) {
+  return error?.$metadata?.httpStatusCode || error?.statusCode || 500;
 }
 
-function pipeStreamToResponse(webStream, req, res) {
-  const nodeStream = Readable.fromWeb(webStream);
+function pipeNodeBody(body, req, res) {
+  const nodeStream =
+    body && typeof body.pipe === 'function' ? body : Readable.fromWeb(body.transformToWebStream());
   const cleanup = () => {
     if (!nodeStream.destroyed) nodeStream.destroy();
   };
@@ -87,69 +66,53 @@ export default async function handler(req, res) {
   }
 
   const pathname = typeof req.query?.pathname === 'string' ? req.query.pathname : '';
-  if (!pathname || !pathname.startsWith('evora-wall/')) {
+  if (!isValidMediaPathname(pathname)) {
     return res.status(400).json({ error: 'Invalid pathname' });
-  }
-
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    return res.status(503).json({ error: 'Vercel Blob storage is not configured.' });
   }
 
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
+  let r2;
+  try {
+    r2 = getR2Client();
+  } catch (error) {
+    return res.status(503).json({ error: error.message });
+  }
+
+  const { client, bucket } = r2;
+
   if (req.method === 'HEAD') {
     try {
-      const meta = await head(pathname);
+      const meta = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: pathname }));
       res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
-      res.setHeader('Content-Type', resolveContentType(pathname, meta.contentType));
+      res.setHeader('Content-Type', resolveContentType(pathname, meta.ContentType));
       res.setHeader('Accept-Ranges', 'bytes');
-      if (Number.isFinite(meta.size)) {
-        res.setHeader('Content-Length', String(meta.size));
+      if (Number.isFinite(meta.ContentLength)) {
+        res.setHeader('Content-Length', String(meta.ContentLength));
       }
-      if (meta.etag) {
-        res.setHeader('ETag', meta.etag);
+      if (meta.ETag) {
+        res.setHeader('ETag', meta.ETag);
       }
       return res.status(200).end();
-    } catch {
-      try {
-        const probe = await get(pathname, {
-          access: 'private',
-          headers: { Range: 'bytes=0-0' },
-        });
-        if (!probe || probe.statusCode !== 200) {
-          return res.status(404).end();
-        }
-        probe.stream?.cancel?.().catch(() => {});
-        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
-        res.setHeader('Content-Type', resolveContentType(pathname, probe.blob.contentType));
-        if (probe.blob.etag) res.setHeader('ETag', probe.blob.etag);
-        const contentRange = probe.headers.get('content-range');
-        const totalMatch = contentRange && /\/(\d+)$/.exec(contentRange);
-        if (totalMatch) {
-          res.setHeader('Accept-Ranges', 'bytes');
-          res.setHeader('Content-Length', totalMatch[1]);
-        } else if (probe.blob.size) {
-          res.setHeader('Accept-Ranges', 'none');
-          res.setHeader('Content-Length', String(probe.blob.size));
-        }
-        return res.status(200).end();
-      } catch (error) {
-        return res.status(500).json({ error: error.message || 'Failed to inspect media' });
-      }
+    } catch (error) {
+      const status = getErrorStatus(error);
+      if (status === 404) return res.status(404).end();
+      return res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: error?.message || 'Failed to inspect media',
+      });
     }
   }
 
   const parsedRange = parseRangeHeader(req.headers.range);
 
   try {
-    let requestRange = null;
-
+    let requestRange;
     if (parsedRange?.invalid) {
       let totalSize = '*';
       try {
-        const meta = await head(pathname);
-        if (Number.isFinite(meta.size)) totalSize = String(meta.size);
+        const meta = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: pathname }));
+        if (Number.isFinite(meta.ContentLength)) totalSize = String(meta.ContentLength);
       } catch {
         // Leave wildcard
       }
@@ -158,8 +121,8 @@ export default async function handler(req, res) {
     }
 
     if (parsedRange?.type === 'suffix') {
-      const meta = await head(pathname);
-      const totalSize = meta.size;
+      const meta = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: pathname }));
+      const totalSize = meta.ContentLength;
       if (!Number.isFinite(totalSize) || totalSize <= 0) {
         res.setHeader('Content-Range', 'bytes */0');
         return res.status(416).end();
@@ -170,71 +133,57 @@ export default async function handler(req, res) {
       requestRange = `bytes=${parsedRange.start}-${parsedRange.end}`;
     }
 
-    const result = await get(
-      pathname,
-      requestRange
-        ? { access: 'private', headers: { Range: requestRange } }
-        : { access: 'private' }
+    const result = await client.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: pathname,
+        ...(requestRange ? { Range: requestRange } : {}),
+      })
     );
 
-    if (!result || result.statusCode !== 200 || !result.stream) {
+    if (!result?.Body) {
       return res.status(404).json({ error: 'Not found' });
     }
 
     res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
-    res.setHeader('Content-Type', resolveContentType(pathname, result.blob.contentType));
-    if (result.blob.etag) {
-      res.setHeader('ETag', result.blob.etag);
+    res.setHeader('Content-Type', resolveContentType(pathname, result.ContentType));
+    res.setHeader('Accept-Ranges', 'bytes');
+    if (result.ETag) {
+      res.setHeader('ETag', result.ETag);
     }
 
-    const upstreamContentRange = result.headers.get('content-range');
-    const upstreamLength = result.headers.get('content-length');
-
-    if (requestRange && upstreamContentRange) {
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Content-Range', upstreamContentRange);
-      if (upstreamLength) {
-        res.setHeader('Content-Length', upstreamLength);
+    if (requestRange && result.ContentRange) {
+      res.setHeader('Content-Range', result.ContentRange);
+      if (Number.isFinite(result.ContentLength)) {
+        res.setHeader('Content-Length', String(result.ContentLength));
       }
       res.status(206);
-      return pipeStreamToResponse(result.stream, req, res);
+      return pipeNodeBody(result.Body, req, res);
     }
 
-    // Either no Range was requested, or upstream ignored Range and returned the full object.
-    res.setHeader('Accept-Ranges', requestRange ? 'none' : 'bytes');
-    if (upstreamLength || result.blob.size) {
-      res.setHeader('Content-Length', upstreamLength || String(result.blob.size));
+    if (Number.isFinite(result.ContentLength)) {
+      res.setHeader('Content-Length', String(result.ContentLength));
     }
     res.status(200);
-    return pipeStreamToResponse(result.stream, req, res);
+    return pipeNodeBody(result.Body, req, res);
   } catch (error) {
-    if (isRangeNotSatisfiableError(error)) {
+    const status = getErrorStatus(error);
+    if (status === 416) {
       let totalSize = '*';
       try {
-        const meta = await head(pathname);
-        if (Number.isFinite(meta.size)) totalSize = String(meta.size);
+        const meta = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: pathname }));
+        if (Number.isFinite(meta.ContentLength)) totalSize = String(meta.ContentLength);
       } catch {
         // Leave wildcard
       }
       res.setHeader('Content-Range', `bytes */${totalSize}`);
       return res.status(416).end();
     }
-    const msg = error?.message || 'Failed to read media';
-    const isForbidden = /\b403\b|forbidden/i.test(msg);
-    if (isForbidden) {
-      let storeAccess = 'unknown';
-      try {
-        const meta = await head(pathname);
-        if (meta?.url?.includes('.public.blob.')) storeAccess = 'public';
-        else if (meta?.url?.includes('.private.blob.')) storeAccess = 'private';
-      } catch {
-        // Ignore diagnostic failure
-      }
-      return res.status(403).json({
-        error: msg,
-        storeAccess,
-      });
+    if (status === 404) {
+      return res.status(404).json({ error: 'Not found' });
     }
-    return res.status(500).json({ error: msg });
+    return res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: error?.message || 'Failed to read media',
+    });
   }
 }

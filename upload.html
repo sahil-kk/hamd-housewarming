@@ -311,7 +311,6 @@
   </div>
 
   <script type="module">
-    import { upload } from 'https://esm.sh/@vercel/blob@3.0.1/client';
 
     const dropzone = document.getElementById('dropzone');
     const fileInput = document.getElementById('fileInput');
@@ -455,17 +454,29 @@
     function openLightbox(item) {
       currentLightboxItem = item;
       lightboxContent.innerHTML = '';
+      const src = item.streamUrl || item.url;
       if (item.kind === 'video') {
         const vid = document.createElement('video');
-        vid.src = item.url;
+        vid.src = src;
         vid.controls = true;
         vid.autoplay = true;
         vid.playsInline = true;
+        if (item.streamUrl && item.url && item.streamUrl !== item.url) {
+          vid.addEventListener('error', () => {
+            if (vid.src !== new URL(item.url, location.href).href) {
+              vid.src = item.url;
+              vid.load();
+            }
+          }, { once: true });
+        }
         lightboxContent.appendChild(vid);
       } else {
         const img = document.createElement('img');
-        img.src = item.url;
+        img.src = src;
         img.alt = '';
+        if (item.streamUrl && item.url && item.streamUrl !== item.url) {
+          img.addEventListener('error', () => { img.src = item.url; }, { once: true });
+        }
         lightboxContent.appendChild(img);
       }
       lightbox.classList.remove('hidden');
@@ -513,8 +524,11 @@
     async function loadStoredMedia() {
       try {
         const res = await fetch('/api/media', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (data.error) setStatus(data.error, true);
+          return;
+        }
         const items = Array.isArray(data.items) ? data.items : [];
 
         storedGrid.innerHTML = '';
@@ -533,12 +547,18 @@
           tile.className = 'tile stored-tile';
           tile.addEventListener('click', () => openLightbox(item));
 
+          const src = item.streamUrl || item.url;
           if (item.kind === 'video') {
             const vid = document.createElement('video');
-            vid.src = `${item.url}#t=0.5`;
+            vid.src = `${src}#t=0.5`;
             vid.muted = true;
             vid.playsInline = true;
             vid.preload = 'metadata';
+            if (item.streamUrl && item.url && item.streamUrl !== item.url) {
+              vid.addEventListener('error', () => {
+                vid.src = `${item.url}#t=0.5`;
+              }, { once: true });
+            }
             tile.appendChild(vid);
 
             const badge = document.createElement('span');
@@ -547,9 +567,12 @@
             tile.appendChild(badge);
           } else {
             const img = document.createElement('img');
-            img.src = item.url;
+            img.src = src;
             img.alt = '';
             img.loading = 'lazy';
+            if (item.streamUrl && item.url && item.streamUrl !== item.url) {
+              img.addEventListener('error', () => { img.src = item.url; }, { once: true });
+            }
             tile.appendChild(img);
           }
 
@@ -571,6 +594,49 @@
       }
     }
 
+    async function uploadToR2(pathname, blob, contentType, onProgress) {
+      const signRes = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pathname,
+          contentType: contentType || blob.type || '',
+          size: blob.size,
+        }),
+      });
+      const signData = await signRes.json().catch(() => ({}));
+      if (!signRes.ok || !signData.uploadUrl) {
+        throw new Error(signData.error || 'Could not start upload.');
+      }
+
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', signData.uploadUrl);
+        if (signData.contentType) {
+          xhr.setRequestHeader('Content-Type', signData.contentType);
+        }
+        xhr.upload.addEventListener('progress', (event) => {
+          if (event.lengthComputable && onProgress) {
+            onProgress(event.loaded / event.total);
+          }
+        });
+        xhr.addEventListener('load', () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            reject(new Error(`Storage upload failed (HTTP ${xhr.status}).`));
+          }
+        });
+        xhr.addEventListener('error', () => {
+          reject(new Error('Upload blocked by network/CORS. Check R2 bucket CORS policy.'));
+        });
+        xhr.addEventListener('abort', () => {
+          reject(new Error('Upload cancelled.'));
+        });
+        xhr.send(blob);
+      });
+    }
+
     uploadForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!selectedFiles.length) return;
@@ -586,14 +652,8 @@
           const prepared = await prepareFileForUpload(selectedFiles[i]);
           const pathname = `evora-wall/${Date.now()}--e30--${prepared.filename}`;
 
-          await upload(pathname, prepared.blob, {
-            access: 'private',
-            handleUploadUrl: '/api/upload',
-            contentType: prepared.contentType || undefined,
-            multipart: prepared.blob.size > 4 * 1024 * 1024,
-            onUploadProgress: ({ percentage }) => {
-              progressFill.style.width = `${Math.round(((i + percentage / 100) / total) * 100)}%`;
-            },
+          await uploadToR2(pathname, prepared.blob, prepared.contentType, (fraction) => {
+            progressFill.style.width = `${Math.round(((i + fraction) / total) * 100)}%`;
           });
         }
 

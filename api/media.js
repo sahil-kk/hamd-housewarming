@@ -1,34 +1,16 @@
-import { issueSignedToken, list, presignUrl } from '@vercel/blob';
+import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import {
+  MEDIA_PREFIX,
+  buildPublicObjectUrl,
+  getR2Client,
+  resolveContentType,
+} from '../lib/r2.js';
 
 const VIDEO_EXT_RE = /\.(mp4|mov|webm|m4v|3gp)(?:$|\?)/i;
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|heic|heif|avif)(?:$|\?)/i;
 
-const TOKEN_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const URL_TTL_MS = 5 * 60 * 60 * 1000; // 5 hours
-const REFRESH_BUFFER_MS = 10 * 60 * 1000; // Refresh token 10 min before expiry
-const signedTokenCache = new Map();
-
-async function getSignedVideoUrl(pathname) {
-  const now = Date.now();
-  let token = signedTokenCache.get(pathname);
-
-  if (!token || !Number.isFinite(token.validUntil) || token.validUntil - now < REFRESH_BUFFER_MS) {
-    token = await issueSignedToken({
-      pathname,
-      operations: ['get'],
-      validUntil: now + TOKEN_TTL_MS,
-    });
-    signedTokenCache.set(pathname, token);
-  }
-
-  const { presignedUrl } = await presignUrl(token, {
-    operation: 'get',
-    pathname,
-    access: 'private',
-    validUntil: Math.min(token.validUntil, now + URL_TTL_MS),
-  });
-  return presignedUrl;
-}
+const SIGNED_GET_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 
 function decodeMetaSegment(b64url) {
   if (!b64url || b64url === 'e30') return { name: '', wish: '' };
@@ -53,66 +35,57 @@ export default async function handler(req, res) {
 
   res.setHeader('Cache-Control', 'no-store, max-age=0');
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    return res.status(503).json({
-      error: 'Vercel Blob storage is not connected yet (missing BLOB_READ_WRITE_TOKEN).',
-      items: [],
-    });
-  }
-
   try {
-    const allBlobs = [];
-    let cursor;
+    const { client, bucket, publicUrl } = getR2Client();
+
+    const allObjects = [];
+    let continuationToken;
     do {
-      const page = await list({ prefix: 'evora-wall/', limit: 200, cursor });
-      allBlobs.push(...page.blobs);
-      cursor = page.hasMore ? page.cursor : undefined;
-    } while (cursor && allBlobs.length < 500);
+      const page = await client.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: MEDIA_PREFIX,
+          MaxKeys: 200,
+          ContinuationToken: continuationToken,
+        })
+      );
+      if (Array.isArray(page.Contents)) {
+        allObjects.push(...page.Contents);
+      }
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (continuationToken && allObjects.length < 500);
 
-    const mediaBlobs = allBlobs
-      .filter((b) => VIDEO_EXT_RE.test(b.pathname) || IMAGE_EXT_RE.test(b.pathname))
-      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
-
-    const activePaths = new Set(mediaBlobs.map((b) => b.pathname));
-    for (const cachedPath of signedTokenCache.keys()) {
-      if (!activePaths.has(cachedPath)) signedTokenCache.delete(cachedPath);
-    }
+    const mediaObjects = allObjects
+      .filter((obj) => obj.Key && (VIDEO_EXT_RE.test(obj.Key) || IMAGE_EXT_RE.test(obj.Key)))
+      .sort((a, b) => new Date(b.LastModified || 0).getTime() - new Date(a.LastModified || 0).getTime());
 
     const items = await Promise.all(
-      mediaBlobs.map(async (b) => {
-        const parts = b.pathname.split('--');
+      mediaObjects.map(async (obj) => {
+        const key = obj.Key;
+        const parts = key.split('--');
         const meta = parts.length >= 3 ? decodeMetaSegment(parts[1]) : { name: '', wish: '' };
-        const isVideo = VIDEO_EXT_RE.test(b.pathname);
-        const proxyUrl = `/api/file?pathname=${encodeURIComponent(b.pathname)}`;
-        const storeAccess = b.url?.includes('.public.blob.')
-          ? 'public'
-          : b.url?.includes('.private.blob.')
-            ? 'private'
-            : 'unknown';
+        const isVideo = VIDEO_EXT_RE.test(key);
+        const proxyUrl = `/api/file?pathname=${encodeURIComponent(key)}`;
+
         let streamUrl = null;
-        let streamStatus = null;
-        if (isVideo) {
-          if (storeAccess === 'public') {
-            streamUrl = b.url;
-          } else {
-            try {
-              streamUrl = await getSignedVideoUrl(b.pathname);
-            } catch (err) {
-              streamUrl = null;
-              const statusMatch = /\b(400|401|402|403|404|429|500|502|503)\b/.exec(String(err?.message || ''));
-              streamStatus = statusMatch ? Number(statusMatch[1]) : 'sign_error';
-            }
-          }
+        if (publicUrl) {
+          streamUrl = buildPublicObjectUrl(publicUrl, key);
+        } else {
+          const cmd = new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            ResponseContentType: resolveContentType(key),
+          });
+          streamUrl = await getSignedUrl(client, cmd, { expiresIn: SIGNED_GET_TTL_SECONDS });
         }
+
         return {
           url: proxyUrl,
           streamUrl,
-          ...(streamStatus ? { streamStatus } : {}),
-          storeAccess,
-          pathname: b.pathname,
+          pathname: key,
           kind: isVideo ? 'video' : 'image',
-          size: Number.isFinite(b.size) ? b.size : undefined,
-          uploadedAt: b.uploadedAt,
+          size: Number.isFinite(obj.Size) ? obj.Size : undefined,
+          uploadedAt: obj.LastModified ? new Date(obj.LastModified).toISOString() : undefined,
           name: meta.name,
           wish: meta.wish,
         };
@@ -121,6 +94,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ count: items.length, items });
   } catch (error) {
-    return res.status(500).json({ error: error.message || 'Failed to load media', items: [] });
+    const status = error?.statusCode === 503 ? 503 : 500;
+    return res.status(status).json({ error: error?.message || 'Failed to load media', items: [] });
   }
 }

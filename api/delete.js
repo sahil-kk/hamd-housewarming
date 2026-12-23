@@ -1,4 +1,5 @@
-import { del } from '@vercel/blob';
+import { DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { getR2Client, isValidMediaPathname } from '../lib/r2.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST' && req.method !== 'DELETE') {
@@ -6,21 +7,19 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: `Method ${req.method} Not Allowed` });
   }
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    return res.status(503).json({ error: 'Vercel Blob storage is not configured.' });
-  }
-
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+    const { client, bucket } = getR2Client();
+    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const pathname = typeof body?.pathname === 'string' ? body.pathname : '';
 
-    if (!pathname || !pathname.startsWith('evora-wall/')) {
+    if (!isValidMediaPathname(pathname)) {
       return res.status(400).json({ error: 'Invalid pathname' });
     }
 
-    await del(pathname);
+    await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: pathname }));
     return res.status(200).json({ ok: true, pathname });
   } catch (error) {
-    return res.status(500).json({ error: error.message || 'Delete failed' });
+    const status = error?.statusCode === 503 ? 503 : 500;
+    return res.status(status).json({ error: error?.message || 'Delete failed' });
   }
 }
