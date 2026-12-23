@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Share Moments — Evora Royale Housewarming</title>
+  <meta name="description" content="Upload your photos and videos to screen live on the TV at Evora Royale." />
+  <meta name="theme-color" content="#28050D" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --velvet-obsidian: #1f0409;
+      --velvet-maroon: #3b0915;
+      --cotton-ivory: #f8f3ea;
+      --cotton-linen: #efe6d7;
+      --foil-gold: #c9a456;
+      --foil-champagne: #ecd69f;
+      --bronze-ink: #725114;
+      --ink-dark: #211014;
+      --ink-muted: #51383d;
+      --font-serif: "Cormorant Garamond", Georgia, serif;
+      --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100dvh;
+      background:
+        radial-gradient(ellipse at 50% 0%, rgba(92, 16, 33, 0.72) 0%, var(--velvet-obsidian) 70%);
+      color: var(--ink-dark);
+      font-family: var(--font-sans);
+      padding: calc(20px + env(safe-area-inset-top)) 16px calc(36px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .shell {
+      width: 100%;
+      max-width: 480px;
+      background: var(--cotton-ivory);
+      border: 1px solid rgba(201, 164, 86, 0.55);
+      border-radius: 14px;
+      padding: 28px 20px 26px;
+      box-shadow: 0 28px 68px rgba(0, 0, 0, 0.55);
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+
+    .eyebrow {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bronze-ink);
+      margin-bottom: 4px;
+    }
+
+    .title {
+      font-family: var(--font-serif);
+      font-size: clamp(2rem, 8vw, 2.5rem);
+      font-weight: 600;
+      color: var(--velvet-maroon);
+      line-height: 1.05;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 0.94rem;
+      line-height: 1.45;
+      color: var(--ink-muted);
+    }
+
+    .dropzone {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 158px;
+      padding: 20px 16px;
+      border: 1.5px dashed var(--foil-gold);
+      border-radius: 10px;
+      background: rgba(239, 230, 215, 0.45);
+      text-align: center;
+      cursor: pointer;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+      margin-bottom: 16px;
+    }
+
+    .dropzone:hover, .dropzone.is-drag {
+      background: rgba(239, 230, 215, 0.8);
+      border-color: var(--velvet-maroon);
+    }
+
+    .dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .drop-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: var(--velvet-maroon);
+      color: var(--foil-champagne);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .drop-icon svg { width: 22px; height: 22px; }
+
+    .drop-title {
+      font-size: 0.96rem;
+      font-weight: 700;
+      color: var(--velvet-maroon);
+    }
+
+    .drop-hint {
+      font-size: 0.8rem;
+      color: var(--ink-muted);
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .preview-grid.hidden { display: none; }
+
+    .preview-tile {
+      position: relative;
+      aspect-ratio: 1;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid rgba(201, 164, 86, 0.6);
+      background: #1a0408;
+    }
+
+    .preview-tile img, .preview-tile video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .tile-badge {
+      position: absolute;
+      bottom: 4px;
+      left: 4px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(31, 4, 9, 0.8);
+      color: var(--foil-champagne);
+      font-size: 0.64rem;
+      font-weight: 700;
+    }
+
+    .tile-remove {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(31, 4, 9, 0.85);
+      color: #fff;
+      font-size: 0.78rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .field-group {
+      margin-bottom: 12px;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--bronze-ink);
+      margin-bottom: 5px;
+    }
+
+    .field-input {
+      width: 100%;
+      padding: 12px 13px;
+      border: 1px solid rgba(59, 9, 21, 0.25);
+      border-radius: 8px;
+      background: #ffffff;
+      font-family: var(--font-sans);
+      font-size: 0.95rem;
+      color: var(--ink-dark);
+    }
+
+    .field-input:focus {
+      outline: 2px solid var(--foil-gold);
+      border-color: var(--velvet-maroon);
+    }
+
+    .btn-submit {
+      width: 100%;
+      min-height: 52px;
+      margin-top: 6px;
+      padding: 14px 20px;
+      border: 1px solid var(--velvet-maroon);
+      border-radius: 8px;
+      background: linear-gradient(135deg, #540f20, var(--velvet-maroon));
+      color: var(--cotton-ivory);
+      font-family: var(--font-sans);
+      font-size: 0.96rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .btn-submit:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .progress-wrap {
+      margin-top: 14px;
+    }
+
+    .progress-wrap.hidden { display: none; }
+
+    .progress-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--cotton-linen);
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--foil-gold), var(--velvet-maroon));
+      transition: width 0.15s ease;
+    }
+
+    .progress-text {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-align: center;
+    }
+
+    .status-banner {
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      text-align: center;
+    }
+
+    .status-banner.hidden { display: none; }
+
+    .status-banner.is-success {
+      background: #edf6ee;
+      border: 1px solid #96c79c;
+      color: #1f5327;
+    }
+
+    .status-banner.is-error {
+      background: #fdf0f0;
+      border: 1px solid #dfa3a3;
+      color: #7a1c1c;
+    }
+
+    .footer-links {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(59, 9, 21, 0.14);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+    }
+
+    .footer-links a {
+      color: var(--velvet-maroon);
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="header">
+      <p class="eyebrow">Evora Royale · Live TV Wall</p>
+      <h1 class="title">Share Your Moments</h1>
+      <p class="subtitle">
+        Upload photos or short videos from today’s celebration to screen live on the TV inside the house.
+      </p>
+    </header>
+
+    <form id="uploadForm" novalidate>
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" accept="image/*,video/*" multiple />
+        <span class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+        </span>
+        <span class="drop-title">Tap to Take or Choose Photos / Videos</span>
+        <span class="drop-hint">You can select multiple photos or videos at once</span>
+      </label>
+
+      <div id="previewGrid" class="preview-grid hidden"></div>
+
+      <div class="field-group">
+        <label for="guestName" class="field-label">Your Name (optional)</label>
+        <input id="guestName" class="field-input" type="text" maxlength="40" placeholder="e.g. Auntie & Uncle, Rihan" />
+      </div>
+
+      <div class="field-group">
+        <label for="guestWish" class="field-label">Short Blessing / Note (optional)</label>
+        <input id="guestWish" class="field-input" type="text" maxlength="120" placeholder="e.g. Mubarak on your new home!" />
+      </div>
+
+      <button id="submitBtn" class="btn-submit" type="submit" disabled>
+        Send to TV Screen
+      </button>
+
+      <div id="progressWrap" class="progress-wrap hidden">
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+        <p id="progressText" class="progress-text">Preparing upload...</p>
+      </div>
+
+      <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite"></div>
+    </form>
+
+    <div class="footer-links">
+      <a href="/">← Back to Invitation</a>
+      <a href="/tv">Open TV View</a>
+    </div>
+  </main>
+
+  <script type="module">
+    import { upload } from 'https://esm.sh/@vercel/blob@3.0.1/client';
+
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const previewGrid = document.getElementById('previewGrid');
+    const guestNameInput = document.getElementById('guestName');
+    const guestWishInput = document.getElementById('guestWish');
+    const submitBtn = document.getElementById('submitBtn');
+    const uploadForm = document.getElementById('uploadForm');
+    const progressWrap = document.getElementById('progressWrap');
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
+    const statusBanner = document.getElementById('statusBanner');
+
+    let selectedFiles = [];
+
+    function encodeMetaB64Url(name, wish) {
+      const payload = JSON.stringify({
+        n: (name || '').trim().slice(0, 40),
+        m: (wish || '').trim().slice(0, 120),
+      });
+      if (payload === '{"n":"","m":""}') return 'e30';
+      const bytes = new TextEncoder().encode(payload);
+      let bin = '';
+      bytes.forEach((b) => { bin += String.fromCharCode(b); });
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function sanitizeFilename(name) {
+      return name
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .replace(/--+/g, '-')
+        .slice(-64) || 'moment';
+    }
+
+    // Optimize large mobile photos to crisp max-1920px WebP/JPEG so Smart TV browsers always render fast
+    async function prepareFileForUpload(file) {
+      if (!file.type.startsWith('image/') || file.type === 'image/gif') {
+        return { blob: file, filename: sanitizeFilename(file.name), contentType: file.type };
+      }
+
+      try {
+        const bitmap = await createImageBitmap(file);
+        const maxEdge = 1920;
+        let { width, height } = bitmap;
+        if (width > maxEdge || height > maxEdge) {
+          const ratio = Math.min(maxEdge / width, maxEdge / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        bitmap.close();
+
+        const converted = await new Promise((resolve) =>
+          canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.86)
+        );
+
+        if (converted && converted.size > 0) {
+          const base = sanitizeFilename(file.name).replace(/\.[^.]+$/, '');
+          return { blob: converted, filename: `${base}.jpg`, contentType: 'image/jpeg' };
+        }
+      } catch {
+        // Fallback to raw original file if browser cannot decode in canvas
+      }
+      return { blob: file, filename: sanitizeFilename(file.name), contentType: file.type };
+    }
+
+    function renderPreviews() {
+      previewGrid.innerHTML = '';
+      if (!selectedFiles.length) {
+        previewGrid.classList.add('hidden');
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Send to TV Screen';
+        return;
+      }
+
+      previewGrid.classList.remove('hidden');
+      submitBtn.disabled = false;
+      submitBtn.textContent =
+        selectedFiles.length === 1
+          ? 'Send 1 Item to TV Screen'
+          : `Send ${selectedFiles.length} Items to TV Screen`;
+
+      selectedFiles.forEach((file, idx) => {
+        const tile = document.createElement('div');
+        tile.className = 'preview-tile';
+
+        const objectUrl = URL.createObjectURL(file);
+        const isVideo = file.type.startsWith('video/');
+        const media = document.createElement(isVideo ? 'video' : 'img');
+        media.src = objectUrl;
+        if (isVideo) {
+          media.muted = true;
+          media.playsInline = true;
+        }
+        media.onload = () => URL.revokeObjectURL(objectUrl);
+        tile.appendChild(media);
+
+        if (isVideo) {
+          const badge = document.createElement('span');
+          badge.className = 'tile-badge';
+          badge.textContent = 'VIDEO';
+          tile.appendChild(badge);
+        }
+
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'tile-remove';
+        rm.setAttribute('aria-label', 'Remove file');
+        rm.textContent = '×';
+        rm.addEventListener('click', () => {
+          selectedFiles.splice(idx, 1);
+          renderPreviews();
+        });
+        tile.appendChild(rm);
+
+        previewGrid.appendChild(tile);
+      });
+    }
+
+    function addFiles(fileList) {
+      const incoming = Array.from(fileList || []).filter(
+        (f) => f.type.startsWith('image/') || f.type.startsWith('video/')
+      );
+      if (!incoming.length) return;
+      selectedFiles = selectedFiles.concat(incoming).slice(0, 12);
+      statusBanner.classList.add('hidden');
+      renderPreviews();
+    }
+
+    fileInput.addEventListener('change', (e) => {
+      addFiles(e.target.files);
+      fileInput.value = '';
+    });
+
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-drag');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-drag'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-drag');
+      addFiles(e.dataTransfer.files);
+    });
+
+    function showStatus(type, msg) {
+      statusBanner.className = `status-banner is-${type}`;
+      statusBanner.textContent = msg;
+    }
+
+    uploadForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!selectedFiles.length) return;
+
+      submitBtn.disabled = true;
+      progressWrap.classList.remove('hidden');
+      statusBanner.classList.add('hidden');
+      progressFill.style.width = '0%';
+
+      const total = selectedFiles.length;
+      const metaB64 = encodeMetaB64Url(guestNameInput.value, guestWishInput.value);
+
+      try {
+        for (let i = 0; i < total; i += 1) {
+          const original = selectedFiles[i];
+          progressText.textContent = `Uploading ${i + 1} of ${total}...`;
+
+          const prepared = await prepareFileForUpload(original);
+          const ts = Date.now();
+          const pathname = `evora-wall/${ts}--${metaB64}--${prepared.filename}`;
+
+          await upload(pathname, prepared.blob, {
+            access: 'public',
+            handleUploadUrl: '/api/upload',
+            contentType: prepared.contentType || undefined,
+            multipart: prepared.blob.size > 4 * 1024 * 1024,
+            onUploadProgress: ({ percentage }) => {
+              const overall = ((i + percentage / 100) / total) * 100;
+              progressFill.style.width = `${Math.round(overall)}%`;
+            },
+          });
+        }
+
+        progressFill.style.width = '100%';
+        progressText.textContent = 'Completed!';
+        selectedFiles = [];
+        renderPreviews();
+        guestWishInput.value = '';
+        showStatus(
+          'success',
+          total === 1
+            ? 'Uploaded! Look out for your photo on the living room TV shortly.'
+            : `${total} moments uploaded! Look out for them on the living room TV shortly.`
+        );
+      } catch (err) {
+        showStatus('error', err?.message || 'Upload failed. Please try again.');
+        submitBtn.disabled = false;
+      } finally {
+        setTimeout(() => progressWrap.classList.add('hidden'), 1800);
+      }
+    });
+  </script>
+</body>
+</html>
