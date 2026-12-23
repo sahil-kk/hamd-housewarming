@@ -1,7 +1,34 @@
-import { list } from '@vercel/blob';
+import { issueSignedToken, list, presignUrl } from '@vercel/blob';
 
 const VIDEO_EXT_RE = /\.(mp4|mov|webm|m4v|3gp)(?:$|\?)/i;
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|heic|heif|avif)(?:$|\?)/i;
+
+const TOKEN_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const URL_TTL_MS = 5 * 60 * 60 * 1000; // 5 hours
+const REFRESH_BUFFER_MS = 10 * 60 * 1000; // Refresh token 10 min before expiry
+const signedTokenCache = new Map();
+
+async function getSignedVideoUrl(pathname) {
+  const now = Date.now();
+  let token = signedTokenCache.get(pathname);
+
+  if (!token || !Number.isFinite(token.validUntil) || token.validUntil - now < REFRESH_BUFFER_MS) {
+    token = await issueSignedToken({
+      pathname,
+      operations: ['get'],
+      validUntil: now + TOKEN_TTL_MS,
+    });
+    signedTokenCache.set(pathname, token);
+  }
+
+  const { presignedUrl } = await presignUrl(token, {
+    operation: 'get',
+    pathname,
+    access: 'private',
+    validUntil: Math.min(token.validUntil, now + URL_TTL_MS),
+  });
+  return presignedUrl;
+}
 
 function decodeMetaSegment(b64url) {
   if (!b64url || b64url === 'e30') return { name: '', wish: '' };
@@ -42,21 +69,41 @@ export default async function handler(req, res) {
       cursor = page.hasMore ? page.cursor : undefined;
     } while (cursor && allBlobs.length < 500);
 
-    const items = allBlobs
+    const mediaBlobs = allBlobs
       .filter((b) => VIDEO_EXT_RE.test(b.pathname) || IMAGE_EXT_RE.test(b.pathname))
-      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime())
-      .map((b) => {
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+
+    const activePaths = new Set(mediaBlobs.map((b) => b.pathname));
+    for (const cachedPath of signedTokenCache.keys()) {
+      if (!activePaths.has(cachedPath)) signedTokenCache.delete(cachedPath);
+    }
+
+    const items = await Promise.all(
+      mediaBlobs.map(async (b) => {
         const parts = b.pathname.split('--');
         const meta = parts.length >= 3 ? decodeMetaSegment(parts[1]) : { name: '', wish: '' };
+        const isVideo = VIDEO_EXT_RE.test(b.pathname);
+        const proxyUrl = `/api/file?pathname=${encodeURIComponent(b.pathname)}`;
+        let streamUrl = null;
+        if (isVideo) {
+          try {
+            streamUrl = await getSignedVideoUrl(b.pathname);
+          } catch {
+            streamUrl = null;
+          }
+        }
         return {
-          url: `/api/file?pathname=${encodeURIComponent(b.pathname)}`,
+          url: proxyUrl,
+          streamUrl,
           pathname: b.pathname,
-          kind: VIDEO_EXT_RE.test(b.pathname) ? 'video' : 'image',
+          kind: isVideo ? 'video' : 'image',
+          size: Number.isFinite(b.size) ? b.size : undefined,
           uploadedAt: b.uploadedAt,
           name: meta.name,
           wish: meta.wish,
         };
-      });
+      })
+    );
 
     return res.status(200).json({ count: items.length, items });
   } catch (error) {

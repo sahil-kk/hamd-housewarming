@@ -67,36 +67,179 @@
       const slideA = document.getElementById('slideA');
       const slideB = document.getElementById('slideB');
 
+      const IMAGE_DURATION_MS = 7500;
+      const VIDEO_START_TIMEOUT_MS = 12000;
+      const VIDEO_STALL_TIMEOUT_MS = 10000;
+      const VIDEO_MAX_DURATION_MS = 10 * 60 * 1000;
+      const FADE_CLEANUP_MS = 1000;
+
       let slides = [...FALLBACK_SLIDES];
-      let knownUrls = new Set();
+      let knownKeys = new Set();
       let priorityQueue = [];
       let currentIdx = 0;
       let activeLayer = slideA;
       let inactiveLayer = slideB;
       let slideTimer = null;
+      let stallTimer = null;
+      let cleanupTimer = null;
+      let renderSeq = 0;
       let isPaused = false;
       let hasUploads = false;
 
-      function renderSlide(item) {
-        clearTimeout(slideTimer);
-        activeLayer.querySelectorAll('video').forEach((v) => v.pause());
+      function itemKey(item) {
+        return item.pathname || item.url;
+      }
 
-        inactiveLayer.innerHTML = '';
+      function clearTimers() {
+        clearTimeout(slideTimer);
+        clearTimeout(stallTimer);
+        slideTimer = null;
+        stallTimer = null;
+      }
+
+      function destroyMedia(layer) {
+        layer.querySelectorAll('video').forEach((v) => {
+          try {
+            v.pause();
+            v.removeAttribute('src');
+            v.load();
+          } catch {
+            // Ignore cleanup errors on older TV browsers
+          }
+        });
+        layer.innerHTML = '';
+      }
+
+      function scheduleVideoTimer(vid, seq) {
+        clearTimeout(slideTimer);
+        if (isPaused || seq !== renderSeq) return;
+        const durationMs =
+          Number.isFinite(vid.duration) && vid.duration > 0
+            ? Math.min((vid.duration + 3) * 1000, VIDEO_MAX_DURATION_MS)
+            : VIDEO_MAX_DURATION_MS;
+        slideTimer = setTimeout(() => {
+          if (seq === renderSeq && !isPaused) advance(1);
+        }, durationMs);
+      }
+
+      function resetStallWatchdog(seq, timeoutMs) {
+        clearTimeout(stallTimer);
+        if (isPaused || seq !== renderSeq) return;
+        stallTimer = setTimeout(() => {
+          if (seq === renderSeq && !isPaused) advance(1);
+        }, timeoutMs);
+      }
+
+      function createVideoElement(item, seq) {
+        const vid = document.createElement('video');
+        const primaryUrl = item.streamUrl || item.url;
+        let triedFallback = !item.streamUrl || item.streamUrl === item.url;
+
+        vid.src = primaryUrl;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.muted = true;
+        vid.defaultMuted = true;
+        vid.controls = false;
+        vid.preload = 'auto';
+        vid.setAttribute('autoplay', '');
+        vid.setAttribute('muted', '');
+        vid.setAttribute('playsinline', '');
+        vid.setAttribute('webkit-playsinline', '');
+
+        let started = false;
+        let lastTime = -1;
+
+        vid.addEventListener('loadedmetadata', () => {
+          if (seq !== renderSeq) return;
+          scheduleVideoTimer(vid, seq);
+        });
+
+        vid.addEventListener('playing', () => {
+          if (seq !== renderSeq) return;
+          started = true;
+          clearTimeout(stallTimer);
+          scheduleVideoTimer(vid, seq);
+        });
+
+        vid.addEventListener('timeupdate', () => {
+          if (seq !== renderSeq) return;
+          if (vid.currentTime !== lastTime) {
+            lastTime = vid.currentTime;
+            started = true;
+            clearTimeout(stallTimer);
+          }
+        });
+
+        vid.addEventListener('waiting', () => {
+          if (seq !== renderSeq || isPaused) return;
+          resetStallWatchdog(seq, VIDEO_STALL_TIMEOUT_MS);
+        });
+
+        vid.addEventListener('stalled', () => {
+          if (seq !== renderSeq || isPaused) return;
+          resetStallWatchdog(seq, started ? VIDEO_STALL_TIMEOUT_MS : VIDEO_START_TIMEOUT_MS);
+        });
+
+        vid.addEventListener('ended', () => {
+          if (seq === renderSeq && !isPaused) advance(1);
+        });
+
+        vid.addEventListener('error', () => {
+          if (seq !== renderSeq) return;
+          if (!triedFallback && item.url) {
+            triedFallback = true;
+            started = false;
+            lastTime = -1;
+            vid.src = item.url;
+            vid.load();
+            vid.play().catch(() => {});
+            resetStallWatchdog(seq, VIDEO_START_TIMEOUT_MS);
+            return;
+          }
+          clearTimers();
+          if (!isPaused) {
+            slideTimer = setTimeout(() => {
+              if (seq === renderSeq && !isPaused) advance(1);
+            }, 1500);
+          }
+        });
+
+        return vid;
+      }
+
+      function renderSlide(item) {
+        renderSeq += 1;
+        const seq = renderSeq;
+        clearTimers();
+        clearTimeout(cleanupTimer);
+
+        // Immediately silence any video on the outgoing slide; release decoder after fade.
+        activeLayer.querySelectorAll('video').forEach((v) => {
+          try { v.pause(); } catch {}
+        });
+
+        destroyMedia(inactiveLayer);
+
         if (item.kind === 'video') {
-          const vid = document.createElement('video');
-          vid.src = item.url;
-          vid.autoplay = true;
-          vid.playsInline = true;
-          vid.muted = true;
-          vid.controls = false;
-          vid.addEventListener('ended', () => {
-            if (!isPaused) advance(1);
-          });
+          const vid = createVideoElement(item, seq);
           inactiveLayer.appendChild(vid);
+          if (!isPaused) {
+            resetStallWatchdog(seq, VIDEO_START_TIMEOUT_MS);
+            vid.play().catch(() => {});
+          }
         } else {
           const img = document.createElement('img');
           img.src = item.url;
           img.alt = '';
+          img.addEventListener('error', () => {
+            if (seq === renderSeq && !isPaused) {
+              clearTimers();
+              slideTimer = setTimeout(() => {
+                if (seq === renderSeq && !isPaused) advance(1);
+              }, 1000);
+            }
+          });
           inactiveLayer.appendChild(img);
         }
 
@@ -107,8 +250,12 @@
         activeLayer = inactiveLayer;
         inactiveLayer = prev;
 
-        if (!isPaused) {
-          slideTimer = setTimeout(() => advance(1), item.kind === 'video' ? 30000 : 7500);
+        cleanupTimer = setTimeout(() => {
+          if (seq === renderSeq) destroyMedia(prev);
+        }, FADE_CLEANUP_MS);
+
+        if (!isPaused && item.kind !== 'video') {
+          slideTimer = setTimeout(() => advance(1), IMAGE_DURATION_MS);
         }
       }
 
@@ -116,7 +263,8 @@
         if (!slides.length) return;
         if (step > 0 && priorityQueue.length > 0) {
           const nextNew = priorityQueue.shift();
-          const idx = slides.findIndex((s) => s.url === nextNew.url);
+          const key = itemKey(nextNew);
+          const idx = slides.findIndex((s) => itemKey(s) === key);
           if (idx >= 0) currentIdx = idx;
           renderSlide(nextNew);
           return;
@@ -135,7 +283,7 @@
           if (data.items.length === 0) {
             if (hasUploads) {
               hasUploads = false;
-              knownUrls = new Set();
+              knownKeys = new Set();
               priorityQueue = [];
               slides = [...FALLBACK_SLIDES];
               currentIdx = 0;
@@ -147,23 +295,27 @@
           const firstLoad = !hasUploads;
           hasUploads = true;
 
-          const activeUrls = new Set(data.items.map((x) => x.url));
-          priorityQueue = priorityQueue.filter((item) => activeUrls.has(item.url));
+          const currentKey = slides[currentIdx] ? itemKey(slides[currentIdx]) : null;
+          const activeKeys = new Set(data.items.map(itemKey));
+          priorityQueue = priorityQueue.filter((item) => activeKeys.has(itemKey(item)));
 
           if (!firstLoad) {
             for (let i = data.items.length - 1; i >= 0; i -= 1) {
-              if (!knownUrls.has(data.items[i].url)) {
+              if (!knownKeys.has(itemKey(data.items[i]))) {
                 priorityQueue.push(data.items[i]);
               }
             }
           }
 
-          knownUrls = activeUrls;
+          knownKeys = activeKeys;
           slides = data.items;
 
           if (firstLoad) {
             currentIdx = 0;
             renderSlide(slides[0]);
+          } else if (currentKey) {
+            const alignedIdx = slides.findIndex((s) => itemKey(s) === currentKey);
+            if (alignedIdx >= 0) currentIdx = alignedIdx;
           }
         } catch {
           // Keep current slideshow running
@@ -179,11 +331,13 @@
           isPaused = !isPaused;
           const vid = activeLayer.querySelector('video');
           if (isPaused) {
-            clearTimeout(slideTimer);
+            clearTimers();
             if (vid) vid.pause();
+          } else if (vid) {
+            vid.play().catch(() => {});
+            scheduleVideoTimer(vid, renderSeq);
           } else {
-            if (vid) vid.play().catch(() => {});
-            else slideTimer = setTimeout(() => advance(1), 5000);
+            slideTimer = setTimeout(() => advance(1), 5000);
           }
         }
         if (e.key.toLowerCase() === 'f') {
