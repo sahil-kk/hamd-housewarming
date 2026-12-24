@@ -32,7 +32,7 @@ export default async function handler(req, res) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
 
     const requestedPath = typeof body.pathname === 'string' ? body.pathname : '';
-    if (!isValidMediaPathname(requestedPath)) {
+    if (!isValidMediaPathname(requestedPath, { requirePrefix: true })) {
       return res.status(400).json({ error: 'Invalid upload path.' });
     }
 

@@ -1,7 +1,6 @@
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
-  MEDIA_PREFIX,
   buildPublicObjectUrl,
   getR2Client,
   resolveContentType,
@@ -44,7 +43,6 @@ export default async function handler(req, res) {
       const page = await client.send(
         new ListObjectsV2Command({
           Bucket: bucket,
-          Prefix: MEDIA_PREFIX,
           MaxKeys: 200,
           ContinuationToken: continuationToken,
         })
