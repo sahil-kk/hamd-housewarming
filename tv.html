@@ -252,6 +252,7 @@
           }
         } else {
           const img = document.createElement('img');
+          img.referrerPolicy = 'no-referrer';
           img.src = item.url;
           img.alt = '';
           img.addEventListener('load', () => {

@@ -1,10 +1,17 @@
-import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
   buildPublicObjectUrl,
   getR2Client,
   resolveContentType,
 } from '../lib/r2.js';
+import {
+  ALBUMS_PREFIX,
+  ALBUM_REFRESH_INTERVAL_MS,
+  fetchGooglePhotosAlbum,
+  isValidAlbumKey,
+  readBodyToString,
+} from '../lib/gphotos.js';
 
 const VIDEO_EXT_RE = /\.(mp4|mov|webm|m4v|3gp)(?:$|\?)/i;
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|heic|heif|avif)(?:$|\?)/i;
@@ -24,6 +31,64 @@ function decodeMetaSegment(b64url) {
   } catch {
     return { name: '', wish: '' };
   }
+}
+
+async function loadAlbumItems(client, bucket, albumKeys) {
+  if (!albumKeys.length) return [];
+
+  const results = await Promise.all(
+    albumKeys.map(async (key) => {
+      try {
+        const obj = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+        const text = await readBodyToString(obj.Body);
+        let album = JSON.parse(text);
+
+        const lastFetched = new Date(album.fetchedAt || 0).getTime();
+        if (album.url && (!Number.isFinite(lastFetched) || Date.now() - lastFetched > ALBUM_REFRESH_INTERVAL_MS)) {
+          try {
+            const refreshed = await fetchGooglePhotosAlbum(album.url);
+            album = {
+              ...album,
+              resolvedUrl: refreshed.resolvedUrl,
+              title: album.label || refreshed.title,
+              photos: refreshed.photos,
+              fetchedAt: refreshed.fetchedAt,
+            };
+            await client.send(
+              new PutObjectCommand({
+                Bucket: bucket,
+                Key: key,
+                Body: JSON.stringify(album),
+                ContentType: 'application/json',
+                CacheControl: 'no-store',
+              })
+            );
+          } catch {
+            // Keep existing cached photos if Google Photos refresh fails transiently
+          }
+        }
+
+        const photos = Array.isArray(album.photos) ? album.photos : [];
+        return photos.map((photo) => ({
+          url: photo.url,
+          streamUrl: photo.url,
+          thumbUrl: photo.thumbUrl || photo.url,
+          pathname: `gphotos:${key}:${photo.id}`,
+          kind: 'image',
+          source: 'gphotos',
+          albumKey: key,
+          albumTitle: album.label || album.title || 'Google Photos Album',
+          uploadedAt: album.uploadedAt || album.fetchedAt,
+          name: album.label || album.title || '',
+          wish: '',
+        }));
+      } catch {
+        return [];
+      }
+    })
+  );
+
+  return results.flat();
 }
 
 export default async function handler(req, res) {
@@ -57,39 +122,48 @@ export default async function handler(req, res) {
       .filter((obj) => obj.Key && (VIDEO_EXT_RE.test(obj.Key) || IMAGE_EXT_RE.test(obj.Key)))
       .sort((a, b) => new Date(b.LastModified || 0).getTime() - new Date(a.LastModified || 0).getTime());
 
-    const items = await Promise.all(
-      mediaObjects.map(async (obj) => {
-        const key = obj.Key;
-        const parts = key.split('--');
-        const meta = parts.length >= 3 ? decodeMetaSegment(parts[1]) : { name: '', wish: '' };
-        const isVideo = VIDEO_EXT_RE.test(key);
-        const proxyUrl = `/api/file?pathname=${encodeURIComponent(key)}`;
+    const albumKeys = allObjects
+      .map((obj) => obj.Key)
+      .filter((key) => key && key.startsWith(ALBUMS_PREFIX) && isValidAlbumKey(key));
 
-        let streamUrl = null;
-        if (publicUrl) {
-          streamUrl = buildPublicObjectUrl(publicUrl, key);
-        } else {
-          const cmd = new GetObjectCommand({
-            Bucket: bucket,
-            Key: key,
-            ResponseContentType: resolveContentType(key),
-          });
-          streamUrl = await getSignedUrl(client, cmd, { expiresIn: SIGNED_GET_TTL_SECONDS });
-        }
+    const [directItems, albumItems] = await Promise.all([
+      Promise.all(
+        mediaObjects.map(async (obj) => {
+          const key = obj.Key;
+          const parts = key.split('--');
+          const meta = parts.length >= 3 ? decodeMetaSegment(parts[1]) : { name: '', wish: '' };
+          const isVideo = VIDEO_EXT_RE.test(key);
+          const proxyUrl = `/api/file?pathname=${encodeURIComponent(key)}`;
 
-        return {
-          url: proxyUrl,
-          streamUrl,
-          pathname: key,
-          kind: isVideo ? 'video' : 'image',
-          size: Number.isFinite(obj.Size) ? obj.Size : undefined,
-          uploadedAt: obj.LastModified ? new Date(obj.LastModified).toISOString() : undefined,
-          name: meta.name,
-          wish: meta.wish,
-        };
-      })
-    );
+          let streamUrl = null;
+          if (publicUrl) {
+            streamUrl = buildPublicObjectUrl(publicUrl, key);
+          } else {
+            const cmd = new GetObjectCommand({
+              Bucket: bucket,
+              Key: key,
+              ResponseContentType: resolveContentType(key),
+            });
+            streamUrl = await getSignedUrl(client, cmd, { expiresIn: SIGNED_GET_TTL_SECONDS });
+          }
 
+          return {
+            url: proxyUrl,
+            streamUrl,
+            pathname: key,
+            kind: isVideo ? 'video' : 'image',
+            source: 'r2',
+            size: Number.isFinite(obj.Size) ? obj.Size : undefined,
+            uploadedAt: obj.LastModified ? new Date(obj.LastModified).toISOString() : undefined,
+            name: meta.name,
+            wish: meta.wish,
+          };
+        })
+      ),
+      loadAlbumItems(client, bucket, albumKeys),
+    ]);
+
+    const items = directItems.concat(albumItems);
     return res.status(200).json({ count: items.length, items });
   } catch (error) {
     const status = error?.statusCode === 503 ? 503 : 500;

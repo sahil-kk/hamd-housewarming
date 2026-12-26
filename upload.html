@@ -271,6 +271,134 @@
       font-size: 1.2rem;
       cursor: pointer;
     }
+
+    .album-card {
+      margin-top: 18px;
+      padding: 14px;
+      border: 1px solid rgba(201, 164, 86, 0.36);
+      border-radius: 10px;
+      background: rgba(248, 243, 234, 0.04);
+    }
+
+    .album-heading {
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(236, 214, 159, 0.78);
+      margin-bottom: 10px;
+    }
+
+    .album-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .album-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(201, 164, 86, 0.38);
+      background: rgba(20, 2, 6, 0.75);
+      color: #f8f3ea;
+      font-size: 0.9rem;
+    }
+
+    .album-input::placeholder {
+      color: rgba(248, 243, 234, 0.42);
+    }
+
+    .album-input:focus {
+      outline: none;
+      border-color: #ecd69f;
+    }
+
+    .album-submit {
+      margin-top: 2px;
+      min-height: 44px;
+    }
+
+    .album-list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .album-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px;
+      border-radius: 8px;
+      background: #24060d;
+      border: 1px solid rgba(201, 164, 86, 0.28);
+    }
+
+    .album-cover {
+      width: 52px;
+      height: 52px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: #140206;
+    }
+
+    .album-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .album-title {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: #f8f3ea;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .album-sub {
+      margin-top: 2px;
+      font-size: 0.75rem;
+      color: rgba(236, 214, 159, 0.72);
+    }
+
+    .album-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .album-open {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(201, 164, 86, 0.4);
+      color: #ecd69f;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .album-del {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(120, 18, 24, 0.9);
+      color: #fff;
+      font-size: 0.95rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .album-del:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
   </style>
 </head>
 <body>
@@ -298,6 +426,32 @@
 
       <p id="status" class="status" role="status" aria-live="polite"></p>
     </form>
+
+    <section class="album-card" aria-label="Google Photos Album">
+      <p class="album-heading">Google Photos Album</p>
+      <form id="albumForm" class="album-row" novalidate>
+        <input
+          id="albumUrlInput"
+          class="album-input"
+          type="url"
+          inputmode="url"
+          placeholder="Paste shared Google Photos album link (photos.app.goo.gl/...)"
+          required
+        />
+        <input
+          id="albumLabelInput"
+          class="album-input"
+          type="text"
+          maxlength="60"
+          placeholder="Album name (optional)"
+        />
+        <button id="albumSubmitBtn" class="btn-upload album-submit" type="submit">Add Album to Slideshow</button>
+      </form>
+      <p id="albumStatus" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <p id="albumsLabel" class="stored-label hidden">Google Photos Albums</p>
+    <div id="albumsList" class="album-list"></div>
 
     <p id="storedLabel" class="stored-label hidden">Uploaded Media</p>
     <div id="storedGrid" class="stored-grid"></div>
@@ -529,7 +683,9 @@
           if (data.error) setStatus(data.error, true);
           return;
         }
-        const items = Array.isArray(data.items) ? data.items : [];
+        const items = (Array.isArray(data.items) ? data.items : []).filter(
+          (item) => item.source !== 'gphotos'
+        );
 
         storedGrid.innerHTML = '';
         if (!items.length) {
@@ -681,6 +837,150 @@
       }
     });
 
+    const albumForm = document.getElementById('albumForm');
+    const albumUrlInput = document.getElementById('albumUrlInput');
+    const albumLabelInput = document.getElementById('albumLabelInput');
+    const albumSubmitBtn = document.getElementById('albumSubmitBtn');
+    const albumStatusEl = document.getElementById('albumStatus');
+    const albumsLabel = document.getElementById('albumsLabel');
+    const albumsList = document.getElementById('albumsList');
+
+    function setAlbumStatus(msg, isError = false) {
+      albumStatusEl.textContent = msg;
+      albumStatusEl.classList.toggle('is-error', isError);
+    }
+
+    async function deleteAlbum(album, triggerBtn) {
+      if (!album?.key) return;
+      if (!window.confirm(`Remove "${album.title}" from the TV slideshow?`)) return;
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const res = await fetch('/api/albums', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: album.key }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to remove album.');
+        setAlbumStatus('Album removed.');
+        await loadAlbums();
+      } catch (err) {
+        setAlbumStatus(err?.message || 'Failed to remove album.', true);
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    async function loadAlbums() {
+      try {
+        const res = await fetch('/api/albums', { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return;
+        const albums = Array.isArray(data.albums) ? data.albums : [];
+
+        albumsList.innerHTML = '';
+        if (!albums.length) {
+          albumsLabel.classList.add('hidden');
+          return;
+        }
+
+        albumsLabel.classList.remove('hidden');
+        albumsLabel.textContent = `Google Photos Albums (${albums.length})`;
+
+        albums.forEach((album) => {
+          const row = document.createElement('div');
+          row.className = 'album-item';
+
+          if (album.coverUrl) {
+            const cover = document.createElement('img');
+            cover.className = 'album-cover';
+            cover.referrerPolicy = 'no-referrer';
+            cover.src = album.coverUrl;
+            cover.alt = '';
+            cover.loading = 'lazy';
+            row.appendChild(cover);
+          }
+
+          const meta = document.createElement('div');
+          meta.className = 'album-meta';
+
+          const title = document.createElement('div');
+          title.className = 'album-title';
+          title.textContent = album.title || 'Google Photos Album';
+          meta.appendChild(title);
+
+          const sub = document.createElement('div');
+          sub.className = 'album-sub';
+          const count = Number(album.photoCount) || 0;
+          sub.textContent = count === 1 ? '1 photo' : `${count} photos`;
+          meta.appendChild(sub);
+
+          row.appendChild(meta);
+
+          const actions = document.createElement('div');
+          actions.className = 'album-actions';
+
+          if (album.url && album.url.startsWith('https://')) {
+            const openLink = document.createElement('a');
+            openLink.className = 'album-open';
+            openLink.href = album.url;
+            openLink.target = '_blank';
+            openLink.rel = 'noopener noreferrer';
+            openLink.textContent = 'Open';
+            actions.appendChild(openLink);
+          }
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'album-del';
+          delBtn.setAttribute('aria-label', 'Remove album');
+          delBtn.textContent = '×';
+          delBtn.addEventListener('click', () => deleteAlbum(album, delBtn));
+          actions.appendChild(delBtn);
+
+          row.appendChild(actions);
+          albumsList.appendChild(row);
+        });
+      } catch {
+        // Keep page usable
+      }
+    }
+
+    albumForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const url = albumUrlInput.value.trim();
+      const label = albumLabelInput.value.trim();
+      if (!url) {
+        setAlbumStatus('Paste a shared Google Photos album link.', true);
+        return;
+      }
+
+      albumSubmitBtn.disabled = true;
+      setAlbumStatus('Fetching photos from Google Photos...');
+      try {
+        const res = await fetch('/api/albums', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, label }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not add album.');
+        albumUrlInput.value = '';
+        albumLabelInput.value = '';
+        const count = Number(data.album?.photoCount) || 0;
+        setAlbumStatus(
+          count === 1
+            ? 'Added 1 photo to the TV slideshow.'
+            : `Added ${count} photos to the TV slideshow.`
+        );
+        await loadAlbums();
+      } catch (err) {
+        setAlbumStatus(err?.message || 'Could not add album.', true);
+      } finally {
+        albumSubmitBtn.disabled = false;
+      }
+    });
+
+    loadAlbums();
     loadStoredMedia();
   </script>
 </body>
